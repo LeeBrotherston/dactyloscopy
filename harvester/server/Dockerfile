@@ -5,6 +5,9 @@
 # directive in go.mod.
 FROM golang:1.25 AS build
 WORKDIR /src
+# distroless/static has no libc, so the binary must be fully static; the
+# golang image has gcc, which would otherwise enable CGO and link glibc.
+ENV CGO_ENABLED=0
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
