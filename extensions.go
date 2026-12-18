@@ -44,11 +44,12 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		if err != nil {
 			return fmt.Errorf("could not read extension padding, err=[%w]", err)
 		}
-	case ExtEllipticCurves:
-		// ellipticCurves
-		err := read16Length16Pair(&extContent, &f.ECurves)
+	case ExtSupportedGroups:
+		// supported_groups (formerly elliptic_curves; TLS 1.3 reuses this
+		// extension for finite-field groups and post-quantum key shares)
+		err := read16Length16Pair(&extContent, &f.SupportedGroups)
 		if err != nil {
-			return fmt.Errorf("could not read ellipticCurves extension, err=[%w]", err)
+			return fmt.Errorf("could not read supported_groups extension, err=[%w]", err)
 		}
 		f.Extensions = append(f.Extensions, extensionType)
 
@@ -143,6 +144,13 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 			return fmt.Errorf("could not read renegotiation info")
 		}
 		f.RenegotiationInfo = string(reneg)
+		f.Extensions = append(f.Extensions, extensionType)
+
+	// EncryptedClientHello (0xfe0d) - the real ClientHello is encrypted
+	// inside; flag that this fingerprint describes the outer decoy hello
+	// only, rather than silently treating it as the real thing.
+	case ExtEncryptedClientHello:
+		f.ECH = true
 		f.Extensions = append(f.Extensions, extensionType)
 
 	// SessionTicket (0x0023)

@@ -230,3 +230,35 @@ func TestProcessClientHelloWithFixedSizeExtensions(t *testing.T) {
 	assert.Equal(t, uint16(0x4000), f.RecordSizeLimit)
 	assert.Equal(t, []uint16{ExtMaxFragmentLength, ExtRecordSizeLimit}, f.Extensions)
 }
+
+func TestStripGrease(t *testing.T) {
+	f := &Fingerprint{
+		SupportedGroups:   []uint16{0x001d, 0x0A0A, 0x0017, 0x1A1A},
+		KeyShareGroups:    []uint16{0x001d, 0x2A2A},
+		SupportedVersions: []uint16{0x0304, 0xFAFA, 0x0303},
+	}
+	f.stripGrease()
+
+	assert.True(t, f.Grease)
+	assert.Equal(t, []uint16{0x001d, 0x0017}, f.SupportedGroups)
+	assert.Equal(t, []uint16{0x001d}, f.KeyShareGroups)
+	assert.Equal(t, []uint16{0x0304, 0x0303}, f.SupportedVersions)
+}
+
+func TestNoGreaseUnchanged(t *testing.T) {
+	f := &Fingerprint{
+		SupportedGroups: []uint16{0x001d, 0x0017},
+	}
+	f.stripGrease()
+
+	assert.False(t, f.Grease)
+	assert.Equal(t, []uint16{0x001d, 0x0017}, f.SupportedGroups)
+}
+
+func TestHandleExtensionECH(t *testing.T) {
+	f := &Fingerprint{}
+	err := f.handleExtension(ExtEncryptedClientHello, cryptobyte.String([]byte{0x00, 0x00}))
+	assert.NoError(t, err)
+	assert.True(t, f.ECH)
+	assert.Equal(t, []uint16{ExtEncryptedClientHello}, f.Extensions)
+}

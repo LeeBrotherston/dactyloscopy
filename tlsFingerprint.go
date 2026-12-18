@@ -5,8 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-
-	// "slices" // removed unused import
+	"slices"
 
 	"golang.org/x/crypto/cryptobyte"
 )
@@ -144,7 +143,31 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 		return err
 	}
 
+	// GREASE values are randomised per connection, so strip them from the
+	// lists that can carry them (cipher suites are already handled by
+	// suiteVinegar) to keep the same client fingerprinting the same.
+	f.stripGrease()
+
 	return nil
+}
+
+// stripGrease removes GREASE values from the 16-bit lists in the
+// fingerprint that can carry them, setting Grease if anything was removed.
+func (f *Fingerprint) stripGrease() {
+	strip := func(in []uint16) []uint16 {
+		out := make([]uint16, 0, len(in))
+		for _, v := range in {
+			if slices.Contains(GreaseValues, v) {
+				f.Grease = true
+				continue
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	f.SupportedGroups = strip(f.SupportedGroups)
+	f.KeyShareGroups = strip(f.KeyShareGroups)
+	f.SupportedVersions = strip(f.SupportedVersions)
 }
 
 func (f *Fingerprint) suiteVinegar() error {
@@ -212,7 +235,7 @@ func (f *Fingerprint) GenerateJA3() error {
 		f.TLSVersion,
 		sliceToDash16(f.Ciphersuite),
 		sliceToDash16(f.Extensions),
-		sliceToDash16(f.ECurves),
+		sliceToDash16(f.SupportedGroups),
 		sliceToDash8(f.EcPointFmt))
 
 	hasher := md5.New() // #nosec G401 -- used for JA3 calculation, not for security
