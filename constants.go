@@ -23,6 +23,7 @@ const (
 	ExtSignatureAlgorithmsCert  uint16 = 0x0032
 	ExtKeyShare                 uint16 = 0x0033
 	ExtSupportedVersions        uint16 = 0x002b
+	ExtQuicTransportParameters  uint16 = 0x0039
 	ExtEncryptedClientHello     uint16 = 0xfe0d
 	ExtRenegotiationInfo        uint16 = 0xff01
 

@@ -153,6 +153,31 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.ECH = true
 		f.Extensions = append(f.Extensions, extensionType)
 
+	// QuicTransportParameters (0x0039) - the client's QUIC transport
+	// parameters (RFC 9000 section 18): a sequence of (ID, length, value)
+	// tuples with variable-length integer IDs and lengths. We record the
+	// ordered IDs, which are the stable fingerprinting signal; values are
+	// largely ephemeral.
+	case ExtQuicTransportParameters:
+		for !extContent.Empty() {
+			id, ok := readQuicVarint(&extContent)
+			if !ok {
+				return fmt.Errorf("could not read quic_transport_parameters ID")
+			}
+			length, ok := readQuicVarint(&extContent)
+			if !ok {
+				return fmt.Errorf("could not read quic_transport_parameters length")
+			}
+			if length > uint64(len(extContent)) {
+				return fmt.Errorf("quic_transport_parameters value overruns extension")
+			}
+			if !extContent.Skip(int(length)) {
+				return fmt.Errorf("could not skip quic_transport_parameters value")
+			}
+			f.QuicTransportParams = append(f.QuicTransportParams, id)
+		}
+		f.Extensions = append(f.Extensions, extensionType)
+
 	// SessionTicket (0x0023)
 	case ExtSessionTicket:
 		// SessionTicket is just a length-prefixed blob

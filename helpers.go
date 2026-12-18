@@ -96,6 +96,30 @@ func read8Length16Pair(dataBlock *cryptobyte.String, output *[]uint16) error {
 	return readXLengthYPair(dataBlock, output, 1)
 }
 
+// readQuicVarint decodes a QUIC variable-length integer (RFC 9000 section
+// 16): the top two bits of the first byte give the base-2 log of the total
+// encoded length (1, 2, 4 or 8 bytes), the remaining bits are the value's
+// high-order bits.
+func readQuicVarint(data *cryptobyte.String) (uint64, bool) {
+	var prefix byte
+	if !data.ReadUint8(&prefix) {
+		return 0, false
+	}
+	length := 1 << (prefix >> 6)
+	value := uint64(prefix & 0x3f)
+	if length == 1 {
+		return value, true
+	}
+	var rest []byte
+	if !data.ReadBytes(&rest, length-1) {
+		return 0, false
+	}
+	for _, b := range rest {
+		value = value<<8 | uint64(b)
+	}
+	return value, true
+}
+
 // sliceToDash16 converts a slice of number values and make a dash delimited
 // string representation.. Used for making printable fingerprints.
 func sliceToDash16(input []uint16) string {

@@ -116,11 +116,9 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 		return fmt.Errorf("could not read ciphersuites")
 	}
 
-	// See if the packet contains any "grease" ciphersuites, which a) we wish to note
-	// and b) we wish to filter out as it will make fingerprints look different (potentially)
-	// as grease patterns are randomized by some clients.
-	//thisFingerprint.AddCipherSuites(ciphersuites)
-	err := f.suiteVinegar()
+	// Cipher suites are parsed raw here; GREASE filtering happens later in
+	// stripGrease so that all GREASE handling lives in one place.
+	err := f.parseCiphersuites()
 	if err != nil {
 		return err
 	}
@@ -151,15 +149,17 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 	}
 
 	// GREASE values are randomised per connection, so strip them from the
-	// lists that can carry them (cipher suites are already handled by
-	// suiteVinegar) to keep the same client fingerprinting the same.
+	// lists that can carry them to keep the same client fingerprinting the
+	// same.
 	f.stripGrease()
 
 	return nil
 }
 
-// stripGrease removes GREASE values from the 16-bit lists in the
-// fingerprint that can carry them, setting Grease if anything was removed.
+// stripGrease removes GREASE values from the lists in the fingerprint that
+// can carry them, setting Grease if anything was removed. GREASE values are
+// randomised per connection, so leaving them in would make the same client
+// fingerprint differently on every connection.
 func (f *Fingerprint) stripGrease() {
 	strip := func(in []uint16) []uint16 {
 		out := make([]uint16, 0, len(in))
@@ -172,12 +172,14 @@ func (f *Fingerprint) stripGrease() {
 		}
 		return out
 	}
+	f.Ciphersuite = strip(f.Ciphersuite)
 	f.SupportedGroups = strip(f.SupportedGroups)
 	f.KeyShareGroups = strip(f.KeyShareGroups)
 	f.SupportedVersions = strip(f.SupportedVersions)
 }
 
-func (f *Fingerprint) suiteVinegar() error {
+// parseCiphersuites reads the offered cipher suites from the raw buffer.
+func (f *Fingerprint) parseCiphersuites() error {
 	var (
 		ciphersuite uint16
 	)
@@ -186,21 +188,7 @@ func (f *Fingerprint) suiteVinegar() error {
 		if !f.rawSuites.ReadUint16(&ciphersuite) {
 			return fmt.Errorf("could not load ciphersuites")
 		}
-
-		// This is the extensionType again, but to add to the extensions var for fingerprinting
-		switch uint16(ciphersuite) {
-		// Lets not add grease to the extension list....
-		case 0x0A0A, 0x1A1A, 0x2A2A, 0x3A3A, 0x4A4A,
-			0x5A5A, 0x6A6A, 0x7A7A, 0x8A8A, 0x9A9A,
-			0xAAAA, 0xBABA, 0xCACA, 0xDADA, 0xEAEA,
-			0xFAFA:
-			f.Grease = true
-		// Or padding, because it's padding.....
-		//case 0x0015:
-		// But everything else is fine
-		default:
-			f.Ciphersuite = append(f.Ciphersuite, ciphersuite)
-		}
+		f.Ciphersuite = append(f.Ciphersuite, ciphersuite)
 	}
 	return nil
 }

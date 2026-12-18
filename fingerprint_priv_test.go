@@ -233,6 +233,7 @@ func TestProcessClientHelloWithFixedSizeExtensions(t *testing.T) {
 
 func TestStripGrease(t *testing.T) {
 	f := &Fingerprint{
+		Ciphersuite:       []uint16{0x1301, 0x0A0A, 0xc02f},
 		SupportedGroups:   []uint16{0x001d, 0x0A0A, 0x0017, 0x1A1A},
 		KeyShareGroups:    []uint16{0x001d, 0x2A2A},
 		SupportedVersions: []uint16{0x0304, 0xFAFA, 0x0303},
@@ -240,6 +241,7 @@ func TestStripGrease(t *testing.T) {
 	f.stripGrease()
 
 	assert.True(t, f.Grease)
+	assert.Equal(t, []uint16{0x1301, 0xc02f}, f.Ciphersuite)
 	assert.Equal(t, []uint16{0x001d, 0x0017}, f.SupportedGroups)
 	assert.Equal(t, []uint16{0x001d}, f.KeyShareGroups)
 	assert.Equal(t, []uint16{0x0304, 0x0303}, f.SupportedVersions)
@@ -261,4 +263,48 @@ func TestHandleExtensionECH(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, f.ECH)
 	assert.Equal(t, []uint16{ExtEncryptedClientHello}, f.Extensions)
+}
+
+func TestReadQuicVarint(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []byte
+		want uint64
+		ok   bool
+	}{
+		{name: "1 byte", in: []byte{0x3f}, want: 63, ok: true},
+		{name: "2 byte", in: []byte{0x4b, 0xbf}, want: 3007, ok: true},
+		{name: "4 byte", in: []byte{0x80, 0x00, 0x40, 0x00}, want: 16384, ok: true},
+		{name: "8 byte", in: []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, want: 4611686018427387903, ok: true},
+		{name: "empty", in: []byte{}, ok: false},
+		{name: "truncated", in: []byte{0x40}, ok: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := cryptobyte.String(tt.in)
+			got, ok := readQuicVarint(&data)
+			assert.Equal(t, tt.ok, ok)
+			if ok {
+				assert.Equal(t, tt.want, got)
+				assert.True(t, data.Empty())
+			}
+		})
+	}
+}
+
+func TestHandleExtensionQuicTransportParameters(t *testing.T) {
+	// Three parameters: initial_max_data (0x04, value 100),
+	// initial_source_connection_id (0x0f, 2 bytes) and
+	// max_idle_timeout (0x01, value 3000).
+	content := []byte{
+		0x04, 0x01, 0x64,
+		0x0f, 0x02, 0xaa, 0xbb,
+		0x01, 0x02, 0x4b, 0xb8,
+	}
+	f := &Fingerprint{}
+	err := f.handleExtension(ExtQuicTransportParameters, cryptobyte.String(content))
+	assert.NoError(t, err)
+	assert.Equal(t, []uint64{0x04, 0x0f, 0x01}, f.QuicTransportParams)
+	assert.Equal(t, []uint16{ExtQuicTransportParameters}, f.Extensions)
 }

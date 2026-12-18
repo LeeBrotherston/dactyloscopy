@@ -38,6 +38,7 @@ type Fingerprint struct {
 	CertificateAuthorities  []string `json:"certificate_authorities,omitempty"`
 	SignatureAlgorithmsCert []uint16 `json:"signature_algorithms_cert,omitempty"`
 	PSKIdentities           int      `json:"psk_identities,omitempty"`
+	QuicTransportParams     []uint64 `json:"quic_transport_params,omitempty"`
 
 	//LB1               string   `json:"lb1,omitempty"`
 	JA3 string `json:"ja3,omitempty"`
