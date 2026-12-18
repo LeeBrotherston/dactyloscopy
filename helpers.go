@@ -96,6 +96,13 @@ func read8Length16Pair(dataBlock *cryptobyte.String, output *[]uint16) error {
 	return readXLengthYPair(dataBlock, output, 1)
 }
 
+// isDTLS reports whether a record version is a DTLS version. All DTLS record
+// versions (0xfeff, 0xfefd, 0xfefc) share a high byte of 0xfe, whereas TLS
+// versions are 0x03xx.
+func isDTLS(v uint16) bool {
+	return v>>8 == 0xfe
+}
+
 // readQuicVarint decodes a QUIC variable-length integer (RFC 9000 section
 // 16): the top two bits of the first byte give the base-2 log of the total
 // encoded length (1, 2, 4 or 8 bytes), the remaining bits are the value's

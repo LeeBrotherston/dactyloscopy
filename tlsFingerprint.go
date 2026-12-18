@@ -24,6 +24,11 @@ const (
 // spans multiple TLS records or TCP segments, reassembly is expected to have
 // already taken place in the calling application (e.g. via
 // github.com/google/gopacket/tcpassembly) before handing the buffer over.
+//
+// Both TLS and DTLS record framing are recognised; the DTLS epoch and sequence
+// number are skipped and the handshake body parsed as for TLS. Fragmented or
+// reordered DTLS handshakes spanning multiple records remain the caller's
+// responsibility to reassemble, consistent with the single-buffer contract.
 func ProcessClientHello(buf []byte) (*Fingerprint, error) {
 	var fp Fingerprint
 	err := fp.ProcessClientHello(buf)
@@ -57,13 +62,18 @@ func IsClientHello(buf []byte) error {
 		return fmt.Errorf("packet length %d is less than minimum %d", len(buf), minPacketLength)
 	}
 
-	// Quick acid test for TLS client hello packet
-	if buf[0] == HandshakeType &&
+	// Quick acid test for TLS client hello packet. DTLS record headers carry
+	// an epoch and a 48-bit sequence number that TLS doesn't, so the
+	// handshake header sits 8 bytes further in.
+	if isDTLS(uint16(buf[1])<<8 | uint16(buf[2])) {
+		if buf[13] == ClientHelloMsg {
+			return nil
+		}
+	} else if buf[0] == HandshakeType &&
 		buf[5] == ClientHelloMsg &&
 		buf[1] == RecordTLSVersion &&
 		buf[9] == TLSVersion {
 		return nil
-
 	}
 	return fmt.Errorf("invalid TLS client hello format")
 }
@@ -82,8 +92,17 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 		return fmt.Errorf("could not read RecordTLS version")
 	}
 
+	// TLS records are 5 bytes (content type, version, length). DTLS records
+	// insert an 8-byte epoch + sequence number, making them 13 bytes. The
+	// handshake body is byte-identical either way, so only the number of
+	// bytes to skip before it differs.
+	recordHeaderSkip := 6
+	if isDTLS(f.RecordTLSVersion) {
+		recordHeaderSkip += 8
+	}
+
 	// Length, handshake type, and length again
-	if !clientHello.Skip(6) {
+	if !clientHello.Skip(recordHeaderSkip) {
 		return fmt.Errorf("could not skip over length and handshake type")
 	}
 

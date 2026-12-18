@@ -105,9 +105,9 @@ func buildExt(extType uint16, content []byte) []byte {
 	return append(out, content...)
 }
 
-// buildClientHello assembles a synthetic TLS record containing a ClientHello
-// with the given extension bytes, so we can exercise the parser without a pcap.
-func buildClientHello(exts []byte) []byte {
+// buildClientHelloBody assembles the ClientHello handshake body (everything
+// after the handshake header) for the given extension bytes.
+func buildClientHelloBody(exts []byte) []byte {
 	body := []byte{0x03, 0x03} // client_version
 	body = append(body, make([]byte, 32)...) // random
 	body = append(body, 0x00)                // session_id, empty
@@ -117,12 +117,36 @@ func buildClientHello(exts []byte) []byte {
 	body = append(body, 0x01, 0x00) // compression: null
 	body = append(body, byte(len(exts)>>8), byte(len(exts)&0xff))
 	body = append(body, exts...)
+	return body
+}
 
+// buildHandshake wraps a ClientHello body in a handshake header (type +
+// 3-byte length).
+func buildHandshake(body []byte) []byte {
 	hello := []byte{0x01, 0x00, 0x00, 0x00} // handshake type + 3-byte length
 	hello[3] = byte(len(body))
-	hello = append(hello, body...)
+	return append(hello, body...)
+}
+
+// buildClientHello assembles a synthetic TLS record containing a ClientHello
+// with the given extension bytes, so we can exercise the parser without a pcap.
+func buildClientHello(exts []byte) []byte {
+	hello := buildHandshake(buildClientHelloBody(exts))
 
 	record := []byte{0x16, 0x03, 0x01} // handshake record, TLS version
+	record = append(record, byte(len(hello)>>8), byte(len(hello)&0xff))
+	return append(record, hello...)
+}
+
+// buildDTLSClientHello assembles a synthetic DTLS record containing a
+// ClientHello with the given extension bytes. The DTLS record header carries
+// an epoch and a 48-bit sequence number that TLS does not.
+func buildDTLSClientHello(exts []byte) []byte {
+	hello := buildHandshake(buildClientHelloBody(exts))
+
+	record := []byte{0x16, 0xfe, 0xfd}     // handshake record, DTLS 1.2 version
+	record = append(record, 0x00, 0x00)    // epoch
+	record = append(record, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01) // sequence number
 	record = append(record, byte(len(hello)>>8), byte(len(hello)&0xff))
 	return append(record, hello...)
 }
@@ -229,6 +253,22 @@ func TestProcessClientHelloWithFixedSizeExtensions(t *testing.T) {
 	assert.Equal(t, uint8(1), f.MaxFragmentLength)
 	assert.Equal(t, uint16(0x4000), f.RecordSizeLimit)
 	assert.Equal(t, []uint16{ExtMaxFragmentLength, ExtRecordSizeLimit}, f.Extensions)
+}
+
+func TestProcessClientHelloDTLS(t *testing.T) {
+	exts := buildExt(ExtMaxFragmentLength, []byte{0x01})
+
+	f := &Fingerprint{}
+	err := f.ProcessClientHello(buildDTLSClientHello(exts))
+	assert.NoError(t, err)
+
+	// The DTLS record header version is preserved, distinguishing it from TLS.
+	assert.Equal(t, uint16(0xfefd), f.RecordTLSVersion)
+
+	// The handshake body parses identically to the TLS case.
+	assert.Equal(t, uint8(1), f.MaxFragmentLength)
+	assert.Equal(t, []uint16{0x1301, 0xc02f}, f.Ciphersuite)
+	assert.Equal(t, []uint16{ExtMaxFragmentLength}, f.Extensions)
 }
 
 func TestStripGrease(t *testing.T) {
