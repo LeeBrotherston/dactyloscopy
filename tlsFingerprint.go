@@ -18,7 +18,12 @@ const (
 	TLSVersion             = 3
 )
 
-// ProcessClientHello processes the client hello packet and returns a Fingerprint
+// ProcessClientHello processes the client hello packet and returns a Fingerprint.
+//
+// The buffer must contain the whole, complete record. If the ClientHello
+// spans multiple TLS records or TCP segments, reassembly is expected to have
+// already taken place in the calling application (e.g. via
+// github.com/google/gopacket/tcpassembly) before handing the buffer over.
 func ProcessClientHello(buf []byte) (*Fingerprint, error) {
 	var fp Fingerprint
 	err := fp.ProcessClientHello(buf)
@@ -28,7 +33,9 @@ func ProcessClientHello(buf []byte) (*Fingerprint, error) {
 	return &fp, nil
 }
 
-// ProcessClientHello processes the client hello packet and returns a Fingerprint
+// ProcessClientHello processes the client hello packet and returns a Fingerprint.
+// See the package-level ProcessClientHello for the buffer/reassembly
+// assumptions this makes.
 func (f *Fingerprint) ProcessClientHello(buf []byte) error {
 	if err := IsClientHello(buf); err != nil {
 		return fmt.Errorf("doesn't look like a client hello packet: %w", err)
