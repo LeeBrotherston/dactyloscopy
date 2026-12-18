@@ -211,15 +211,19 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.RecordSizeLimit = rsl
 		f.Extensions = append(f.Extensions, extensionType)
 
-	// CompressCertificate (0x001b) - length-prefixed list of uint8 algorithms
+	// CompressCertificate (0x001b) - RFC 8879. The extension body is a u8
+	// length (the byte count of the algorithm list) followed by that many
+	// bytes, each algorithm encoded as a u16 (the enum allows values up to
+	// 65535, so the field is []uint16). Note the length prefix is u8, not
+	// u16, and the algorithms are u16, not u8.
 	case ExtCompressCertificate:
 		var algos cryptobyte.String
-		if !extContent.ReadUint16LengthPrefixed(&algos) {
+		if !extContent.ReadUint8LengthPrefixed(&algos) {
 			return fmt.Errorf("could not read compress_certificate algorithm list")
 		}
 		for !algos.Empty() {
-			var algo uint8
-			if !algos.ReadUint8(&algo) {
+			var algo uint16
+			if !algos.ReadUint16(&algo) {
 				return fmt.Errorf("could not read compress_certificate algorithm")
 			}
 			f.CompressCertificate = append(f.CompressCertificate, algo)
