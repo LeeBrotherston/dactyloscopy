@@ -47,7 +47,7 @@ type Fingerprint struct {
 
 	rawSuites     cryptobyte.String
 	rawExtensions cryptobyte.String
-	Err           error
+	Err           error `json:"-"`
 }
 
 // Validate checks if the fingerprint data is valid

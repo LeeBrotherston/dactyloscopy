@@ -1,0 +1,55 @@
+# The dactyloscopy fingerprint harvester.
+#
+#   harvester-server  TLS-terminating server that fingerprints every client
+#   clients           headless browser driver (Chromium/Firefox/WebKit)
+#
+# Quickstart:
+#   ./gen-certs.sh
+#   docker compose build
+#   docker compose run --rm clients
+#   python3 load_sqlite.py
+#
+# PLAYWRIGHT_TAG selects the browser vintage; override it (env or build arg)
+# to build a version matrix. CLIENTS/MODE/SAMPLES/ROUNDS tune the harvest.
+
+services:
+  harvester-server:
+    build:
+      context: ..
+      dockerfile: harvester/server/Dockerfile
+    environment:
+      HARVEST_ADDR: ":8443"
+      HARVEST_OUT: /data/harvested.jsonl
+      HARVEST_CERT: /certs/server.crt
+      HARVEST_KEY: /certs/server.key
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./harvested:/data
+      - ./certs:/certs:ro
+    networks:
+      harvester:
+        aliases:
+          - harvester.local
+
+  clients:
+    build:
+      context: .
+      dockerfile: clients/Dockerfile
+      args:
+        PLAYWRIGHT_TAG: ${PLAYWRIGHT_TAG:-v1.66.1-noble}
+    environment:
+      SERVER_URL: https://harvester.local:8443
+      MODE: ${MODE:-fresh}
+      SAMPLES: ${SAMPLES:-3}
+      ROUNDS: ${ROUNDS:-2}
+      CLIENTS: ${CLIENTS:-chromium,firefox,webkit}
+    depends_on:
+      - harvester-server
+    ipc: host
+    init: true
+    networks:
+      - harvester
+
+networks:
+  harvester:

@@ -1,0 +1,6 @@
+# Build-context exclusions for the harvester server image (context = repo root).
+# These aren't needed to build ./harvester/server and just bloat the context.
+.git
+example
+harvester/certs
+harvested/
