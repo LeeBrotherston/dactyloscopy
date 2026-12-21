@@ -1,3 +1,5 @@
+//nolint
+
 package main
 
 type fingerprint struct {
