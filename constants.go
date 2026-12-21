@@ -7,7 +7,7 @@ const (
 	// TLS Extension types
 	ExtServerName               uint16 = 0x0000
 	ExtMaxFragmentLength        uint16 = 0x0001
-	ExtEllipticCurves           uint16 = 0x000a
+	ExtSupportedGroups          uint16 = 0x000a
 	ExtECPointFormats           uint16 = 0x000b
 	ExtSignatureAlgorithms      uint16 = 0x000d
 	ExtHeartbeat                uint16 = 0x000f
@@ -23,6 +23,8 @@ const (
 	ExtSignatureAlgorithmsCert  uint16 = 0x0032
 	ExtKeyShare                 uint16 = 0x0033
 	ExtSupportedVersions        uint16 = 0x002b
+	ExtQuicTransportParameters  uint16 = 0x0039
+	ExtEncryptedClientHello     uint16 = 0xfe0d
 	ExtRenegotiationInfo        uint16 = 0xff01
 
 	// TLS Protocol Versions
@@ -30,6 +32,11 @@ const (
 	VersionTLS11 uint16 = 0x0302
 	VersionTLS12 uint16 = 0x0303
 	VersionTLS13 uint16 = 0x0304
+
+	// DTLS Protocol Versions
+	VersionDTLS10 uint16 = 0xfeff
+	VersionDTLS12 uint16 = 0xfefd
+	VersionDTLS13 uint16 = 0xfefc
 )
 
 // Common GREASE values used by clients

@@ -105,9 +105,9 @@ func buildExt(extType uint16, content []byte) []byte {
 	return append(out, content...)
 }
 
-// buildClientHello assembles a synthetic TLS record containing a ClientHello
-// with the given extension bytes, so we can exercise the parser without a pcap.
-func buildClientHello(exts []byte) []byte {
+// buildClientHelloBody assembles the ClientHello handshake body (everything
+// after the handshake header) for the given extension bytes.
+func buildClientHelloBody(exts []byte) []byte {
 	body := []byte{0x03, 0x03} // client_version
 	body = append(body, make([]byte, 32)...) // random
 	body = append(body, 0x00)                // session_id, empty
@@ -117,12 +117,36 @@ func buildClientHello(exts []byte) []byte {
 	body = append(body, 0x01, 0x00) // compression: null
 	body = append(body, byte(len(exts)>>8), byte(len(exts)&0xff))
 	body = append(body, exts...)
+	return body
+}
 
+// buildHandshake wraps a ClientHello body in a handshake header (type +
+// 3-byte length).
+func buildHandshake(body []byte) []byte {
 	hello := []byte{0x01, 0x00, 0x00, 0x00} // handshake type + 3-byte length
 	hello[3] = byte(len(body))
-	hello = append(hello, body...)
+	return append(hello, body...)
+}
+
+// buildClientHello assembles a synthetic TLS record containing a ClientHello
+// with the given extension bytes, so we can exercise the parser without a pcap.
+func buildClientHello(exts []byte) []byte {
+	hello := buildHandshake(buildClientHelloBody(exts))
 
 	record := []byte{0x16, 0x03, 0x01} // handshake record, TLS version
+	record = append(record, byte(len(hello)>>8), byte(len(hello)&0xff))
+	return append(record, hello...)
+}
+
+// buildDTLSClientHello assembles a synthetic DTLS record containing a
+// ClientHello with the given extension bytes. The DTLS record header carries
+// an epoch and a 48-bit sequence number that TLS does not.
+func buildDTLSClientHello(exts []byte) []byte {
+	hello := buildHandshake(buildClientHelloBody(exts))
+
+	record := []byte{0x16, 0xfe, 0xfd}     // handshake record, DTLS 1.2 version
+	record = append(record, 0x00, 0x00)    // epoch
+	record = append(record, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01) // sequence number
 	record = append(record, byte(len(hello)>>8), byte(len(hello)&0xff))
 	return append(record, hello...)
 }
@@ -229,4 +253,98 @@ func TestProcessClientHelloWithFixedSizeExtensions(t *testing.T) {
 	assert.Equal(t, uint8(1), f.MaxFragmentLength)
 	assert.Equal(t, uint16(0x4000), f.RecordSizeLimit)
 	assert.Equal(t, []uint16{ExtMaxFragmentLength, ExtRecordSizeLimit}, f.Extensions)
+}
+
+func TestProcessClientHelloDTLS(t *testing.T) {
+	exts := buildExt(ExtMaxFragmentLength, []byte{0x01})
+
+	f := &Fingerprint{}
+	err := f.ProcessClientHello(buildDTLSClientHello(exts))
+	assert.NoError(t, err)
+
+	// The DTLS record header version is preserved, distinguishing it from TLS.
+	assert.Equal(t, uint16(0xfefd), f.RecordTLSVersion)
+
+	// The handshake body parses identically to the TLS case.
+	assert.Equal(t, uint8(1), f.MaxFragmentLength)
+	assert.Equal(t, []uint16{0x1301, 0xc02f}, f.Ciphersuite)
+	assert.Equal(t, []uint16{ExtMaxFragmentLength}, f.Extensions)
+}
+
+func TestStripGrease(t *testing.T) {
+	f := &Fingerprint{
+		Ciphersuite:       []uint16{0x1301, 0x0A0A, 0xc02f},
+		SupportedGroups:   []uint16{0x001d, 0x0A0A, 0x0017, 0x1A1A},
+		KeyShareGroups:    []uint16{0x001d, 0x2A2A},
+		SupportedVersions: []uint16{0x0304, 0xFAFA, 0x0303},
+	}
+	f.stripGrease()
+
+	assert.True(t, f.Grease)
+	assert.Equal(t, []uint16{0x1301, 0xc02f}, f.Ciphersuite)
+	assert.Equal(t, []uint16{0x001d, 0x0017}, f.SupportedGroups)
+	assert.Equal(t, []uint16{0x001d}, f.KeyShareGroups)
+	assert.Equal(t, []uint16{0x0304, 0x0303}, f.SupportedVersions)
+}
+
+func TestNoGreaseUnchanged(t *testing.T) {
+	f := &Fingerprint{
+		SupportedGroups: []uint16{0x001d, 0x0017},
+	}
+	f.stripGrease()
+
+	assert.False(t, f.Grease)
+	assert.Equal(t, []uint16{0x001d, 0x0017}, f.SupportedGroups)
+}
+
+func TestHandleExtensionECH(t *testing.T) {
+	f := &Fingerprint{}
+	err := f.handleExtension(ExtEncryptedClientHello, cryptobyte.String([]byte{0x00, 0x00}))
+	assert.NoError(t, err)
+	assert.True(t, f.ECH)
+	assert.Equal(t, []uint16{ExtEncryptedClientHello}, f.Extensions)
+}
+
+func TestReadQuicVarint(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []byte
+		want uint64
+		ok   bool
+	}{
+		{name: "1 byte", in: []byte{0x3f}, want: 63, ok: true},
+		{name: "2 byte", in: []byte{0x4b, 0xbf}, want: 3007, ok: true},
+		{name: "4 byte", in: []byte{0x80, 0x00, 0x40, 0x00}, want: 16384, ok: true},
+		{name: "8 byte", in: []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, want: 4611686018427387903, ok: true},
+		{name: "empty", in: []byte{}, ok: false},
+		{name: "truncated", in: []byte{0x40}, ok: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := cryptobyte.String(tt.in)
+			got, ok := readQuicVarint(&data)
+			assert.Equal(t, tt.ok, ok)
+			if ok {
+				assert.Equal(t, tt.want, got)
+				assert.True(t, data.Empty())
+			}
+		})
+	}
+}
+
+func TestHandleExtensionQuicTransportParameters(t *testing.T) {
+	// Three parameters: initial_max_data (0x04, value 100),
+	// initial_source_connection_id (0x0f, 2 bytes) and
+	// max_idle_timeout (0x01, value 3000).
+	content := []byte{
+		0x04, 0x01, 0x64,
+		0x0f, 0x02, 0xaa, 0xbb,
+		0x01, 0x02, 0x4b, 0xb8,
+	}
+	f := &Fingerprint{}
+	err := f.handleExtension(ExtQuicTransportParameters, cryptobyte.String(content))
+	assert.NoError(t, err)
+	assert.Equal(t, []uint64{0x04, 0x0f, 0x01}, f.QuicTransportParams)
+	assert.Equal(t, []uint16{ExtQuicTransportParameters}, f.Extensions)
 }

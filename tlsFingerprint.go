@@ -5,8 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-
-	// "slices" // removed unused import
+	"slices"
 
 	"golang.org/x/crypto/cryptobyte"
 )
@@ -19,7 +18,17 @@ const (
 	TLSVersion             = 3
 )
 
-// ProcessClientHello processes the client hello packet and returns a Fingerprint
+// ProcessClientHello processes the client hello packet and returns a Fingerprint.
+//
+// The buffer must contain the whole, complete record. If the ClientHello
+// spans multiple TLS records or TCP segments, reassembly is expected to have
+// already taken place in the calling application (e.g. via
+// github.com/google/gopacket/tcpassembly) before handing the buffer over.
+//
+// Both TLS and DTLS record framing are recognised; the DTLS epoch and sequence
+// number are skipped and the handshake body parsed as for TLS. Fragmented or
+// reordered DTLS handshakes spanning multiple records remain the caller's
+// responsibility to reassemble, consistent with the single-buffer contract.
 func ProcessClientHello(buf []byte) (*Fingerprint, error) {
 	var fp Fingerprint
 	err := fp.ProcessClientHello(buf)
@@ -29,7 +38,9 @@ func ProcessClientHello(buf []byte) (*Fingerprint, error) {
 	return &fp, nil
 }
 
-// ProcessClientHello processes the client hello packet and returns a Fingerprint
+// ProcessClientHello processes the client hello packet and returns a Fingerprint.
+// See the package-level ProcessClientHello for the buffer/reassembly
+// assumptions this makes.
 func (f *Fingerprint) ProcessClientHello(buf []byte) error {
 	if err := IsClientHello(buf); err != nil {
 		return fmt.Errorf("doesn't look like a client hello packet: %w", err)
@@ -51,13 +62,18 @@ func IsClientHello(buf []byte) error {
 		return fmt.Errorf("packet length %d is less than minimum %d", len(buf), minPacketLength)
 	}
 
-	// Quick acid test for TLS client hello packet
-	if buf[0] == HandshakeType &&
+	// Quick acid test for TLS client hello packet. DTLS record headers carry
+	// an epoch and a 48-bit sequence number that TLS doesn't, so the
+	// handshake header sits 8 bytes further in.
+	if isDTLS(uint16(buf[1])<<8 | uint16(buf[2])) {
+		if buf[13] == ClientHelloMsg {
+			return nil
+		}
+	} else if buf[0] == HandshakeType &&
 		buf[5] == ClientHelloMsg &&
 		buf[1] == RecordTLSVersion &&
 		buf[9] == TLSVersion {
 		return nil
-
 	}
 	return fmt.Errorf("invalid TLS client hello format")
 }
@@ -76,8 +92,17 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 		return fmt.Errorf("could not read RecordTLS version")
 	}
 
+	// TLS records are 5 bytes (content type, version, length). DTLS records
+	// insert an 8-byte epoch + sequence number, making them 13 bytes. The
+	// handshake body is byte-identical either way, so only the number of
+	// bytes to skip before it differs.
+	recordHeaderSkip := 6
+	if isDTLS(f.RecordTLSVersion) {
+		recordHeaderSkip += 8
+	}
+
 	// Length, handshake type, and length again
-	if !clientHello.Skip(6) {
+	if !clientHello.Skip(recordHeaderSkip) {
 		return fmt.Errorf("could not skip over length and handshake type")
 	}
 
@@ -110,11 +135,9 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 		return fmt.Errorf("could not read ciphersuites")
 	}
 
-	// See if the packet contains any "grease" ciphersuites, which a) we wish to note
-	// and b) we wish to filter out as it will make fingerprints look different (potentially)
-	// as grease patterns are randomized by some clients.
-	//thisFingerprint.AddCipherSuites(ciphersuites)
-	err := f.suiteVinegar()
+	// Cipher suites are parsed raw here; GREASE filtering happens later in
+	// stripGrease so that all GREASE handling lives in one place.
+	err := f.parseCiphersuites()
 	if err != nil {
 		return err
 	}
@@ -144,10 +167,38 @@ func (f *Fingerprint) parseClientHello(clientHello *cryptobyte.String) error {
 		return err
 	}
 
+	// GREASE values are randomised per connection, so strip them from the
+	// lists that can carry them to keep the same client fingerprinting the
+	// same.
+	f.stripGrease()
+
 	return nil
 }
 
-func (f *Fingerprint) suiteVinegar() error {
+// stripGrease removes GREASE values from the lists in the fingerprint that
+// can carry them, setting Grease if anything was removed. GREASE values are
+// randomised per connection, so leaving them in would make the same client
+// fingerprint differently on every connection.
+func (f *Fingerprint) stripGrease() {
+	strip := func(in []uint16) []uint16 {
+		out := make([]uint16, 0, len(in))
+		for _, v := range in {
+			if slices.Contains(GreaseValues, v) {
+				f.Grease = true
+				continue
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	f.Ciphersuite = strip(f.Ciphersuite)
+	f.SupportedGroups = strip(f.SupportedGroups)
+	f.KeyShareGroups = strip(f.KeyShareGroups)
+	f.SupportedVersions = strip(f.SupportedVersions)
+}
+
+// parseCiphersuites reads the offered cipher suites from the raw buffer.
+func (f *Fingerprint) parseCiphersuites() error {
 	var (
 		ciphersuite uint16
 	)
@@ -156,21 +207,7 @@ func (f *Fingerprint) suiteVinegar() error {
 		if !f.rawSuites.ReadUint16(&ciphersuite) {
 			return fmt.Errorf("could not load ciphersuites")
 		}
-
-		// This is the extensionType again, but to add to the extensions var for fingerprinting
-		switch uint16(ciphersuite) {
-		// Lets not add grease to the extension list....
-		case 0x0A0A, 0x1A1A, 0x2A2A, 0x3A3A, 0x4A4A,
-			0x5A5A, 0x6A6A, 0x7A7A, 0x8A8A, 0x9A9A,
-			0xAAAA, 0xBABA, 0xCACA, 0xDADA, 0xEAEA,
-			0xFAFA:
-			f.Grease = true
-		// Or padding, because it's padding.....
-		//case 0x0015:
-		// But everything else is fine
-		default:
-			f.Ciphersuite = append(f.Ciphersuite, ciphersuite)
-		}
+		f.Ciphersuite = append(f.Ciphersuite, ciphersuite)
 	}
 	return nil
 }
@@ -212,7 +249,7 @@ func (f *Fingerprint) GenerateJA3() error {
 		f.TLSVersion,
 		sliceToDash16(f.Ciphersuite),
 		sliceToDash16(f.Extensions),
-		sliceToDash16(f.ECurves),
+		sliceToDash16(f.SupportedGroups),
 		sliceToDash8(f.EcPointFmt))
 
 	hasher := md5.New() // #nosec G401 -- used for JA3 calculation, not for security

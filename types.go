@@ -15,11 +15,12 @@ type Fingerprint struct {
 	Ciphersuite         []uint16 `json:"ciphersuite"`
 	Compression         []uint8  `json:"compression"`
 	Extensions          []uint16 `json:"extensions"`
-	ECurves             []uint16 `json:"e_curves"`
+	SupportedGroups     []uint16 `json:"supported_groups"`
 	SigAlg              []uint16 `json:"sig_alg"`
 	EcPointFmt          []uint8  `json:"ec_point_fmt"`
 	Grease              bool     `json:"grease"`
 	SessionID           bool     `json:"session_id"`
+	ECH                 bool     `json:"ech,omitempty"`
 	SupportedVersions   []uint16 `json:"supported_versions"`
 	ALPNProtocols       []string `json:"alpn_protocols"`
 	KeyShareGroups      []uint16 `json:"key_share_groups,omitempty"`
@@ -37,6 +38,7 @@ type Fingerprint struct {
 	CertificateAuthorities  []string `json:"certificate_authorities,omitempty"`
 	SignatureAlgorithmsCert []uint16 `json:"signature_algorithms_cert,omitempty"`
 	PSKIdentities           int      `json:"psk_identities,omitempty"`
+	QuicTransportParams     []uint64 `json:"quic_transport_params,omitempty"`
 
 	//LB1               string   `json:"lb1,omitempty"`
 	JA3 string `json:"ja3,omitempty"`
