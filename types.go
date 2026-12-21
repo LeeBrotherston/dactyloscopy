@@ -28,6 +28,16 @@ type Fingerprint struct {
 	RenegotiationInfo   string   `json:"renegotiation_info,omitempty"`
 	SessionTicketLen    int      `json:"session_ticket_len,omitempty"`
 
+	// Fields for extensions that carry fixed-size or list values beyond
+	// mere presence. Presence-only extensions are covered by Extensions.
+	MaxFragmentLength       uint8    `json:"max_fragment_length,omitempty"`
+	Heartbeat               uint8    `json:"heartbeat,omitempty"`
+	RecordSizeLimit         uint16   `json:"record_size_limit,omitempty"`
+	CompressCertificate     []uint8  `json:"compress_certificate,omitempty"`
+	CertificateAuthorities  []string `json:"certificate_authorities,omitempty"`
+	SignatureAlgorithmsCert []uint16 `json:"signature_algorithms_cert,omitempty"`
+	PSKIdentities           int      `json:"psk_identities,omitempty"`
+
 	//LB1               string   `json:"lb1,omitempty"`
 	JA3 string `json:"ja3,omitempty"`
 	JA4 string `json:"ja4,omitempty"`

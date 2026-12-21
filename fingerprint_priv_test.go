@@ -97,3 +97,136 @@ func TestReadXLengthYVal(t *testing.T) {
 	}
 	assert.Equal(t, out16, []uint16{0x0501, 0x0207}, "readXLengthYVal() mismatch")
 }
+
+// buildExt packs a single extension (type + length-prefixed content).
+func buildExt(extType uint16, content []byte) []byte {
+	out := []byte{byte(extType >> 8), byte(extType & 0xff)}
+	out = append(out, byte(len(content)>>8), byte(len(content)&0xff))
+	return append(out, content...)
+}
+
+// buildClientHello assembles a synthetic TLS record containing a ClientHello
+// with the given extension bytes, so we can exercise the parser without a pcap.
+func buildClientHello(exts []byte) []byte {
+	body := []byte{0x03, 0x03} // client_version
+	body = append(body, make([]byte, 32)...) // random
+	body = append(body, 0x00)                // session_id, empty
+	suites := []byte{0x13, 0x01, 0xc0, 0x2f} // two suites
+	body = append(body, 0x00, byte(len(suites)))
+	body = append(body, suites...)
+	body = append(body, 0x01, 0x00) // compression: null
+	body = append(body, byte(len(exts)>>8), byte(len(exts)&0xff))
+	body = append(body, exts...)
+
+	hello := []byte{0x01, 0x00, 0x00, 0x00} // handshake type + 3-byte length
+	hello[3] = byte(len(body))
+	hello = append(hello, body...)
+
+	record := []byte{0x16, 0x03, 0x01} // handshake record, TLS version
+	record = append(record, byte(len(hello)>>8), byte(len(hello)&0xff))
+	return append(record, hello...)
+}
+
+func TestHandleExtensionFixedSize(t *testing.T) {
+	tests := []struct {
+		name    string
+		extType uint16
+		content []byte
+		check   func(t *testing.T, f *Fingerprint)
+	}{
+		{
+			name:    "max_fragment_length",
+			extType: ExtMaxFragmentLength,
+			content: []byte{0x01},
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, uint8(1), f.MaxFragmentLength)
+			},
+		},
+		{
+			name:    "heartbeat",
+			extType: ExtHeartbeat,
+			content: []byte{0x02},
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, uint8(2), f.Heartbeat)
+			},
+		},
+		{
+			name:    "record_size_limit",
+			extType: ExtRecordSizeLimit,
+			content: []byte{0x40, 0x00},
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, uint16(0x4000), f.RecordSizeLimit)
+			},
+		},
+		{
+			name:    "compress_certificate",
+			extType: ExtCompressCertificate,
+			content: []byte{0x00, 0x03, 0x01, 0x02, 0x01}, // zlib, brotli, zstd
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, []uint8{0x01, 0x02, 0x01}, f.CompressCertificate)
+			},
+		},
+		{
+			name:    "certificate_authorities",
+			extType: ExtCertificateAuthorities,
+			content: []byte{0x00, 0x05, 0x00, 0x03, 'a', 'b', 'c'}, // one DN
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, []string{"abc"}, f.CertificateAuthorities)
+			},
+		},
+		{
+			name:    "signature_algorithms_cert",
+			extType: ExtSignatureAlgorithmsCert,
+			content: []byte{0x00, 0x04, 0x05, 0x01, 0x04, 0x03},
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, []uint16{0x0501, 0x0403}, f.SignatureAlgorithmsCert)
+			},
+		},
+		{
+			name:    "pre_shared_key",
+			extType: ExtPreSharedKey,
+			// identities list (one identity), binder list, obfuscated age
+			content: []byte{
+				0x00, 0x05, 0x00, 0x03, 'a', 'b', 'c',
+				0x00, 0x06, 0x00, 0x04, 0xde, 0xad, 0xbe, 0xef,
+				0x12, 0x34, 0x56, 0x78,
+			},
+			check: func(t *testing.T, f *Fingerprint) {
+				assert.Equal(t, 1, f.PSKIdentities)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &Fingerprint{}
+			err := f.handleExtension(tt.extType, cryptobyte.String(tt.content))
+			assert.NoError(t, err)
+			tt.check(t, f)
+			assert.Equal(t, []uint16{tt.extType}, f.Extensions)
+		})
+	}
+}
+
+// TestHandleExtensionUnknownBogusLength is the regression test for the old
+// default branch: it assumed every unknown extension body was a length
+// prefix followed by a byte list, so a body whose first two bytes looked
+// like a length larger than the remaining data aborted the whole parse.
+func TestHandleExtensionUnknownBogusLength(t *testing.T) {
+	f := &Fingerprint{}
+	err := f.handleExtension(0xff02, cryptobyte.String([]byte{0xff, 0xff, 0x01}))
+	assert.NoError(t, err)
+	assert.Equal(t, []uint16{0xff02}, f.Extensions)
+}
+
+func TestProcessClientHelloWithFixedSizeExtensions(t *testing.T) {
+	exts := buildExt(ExtMaxFragmentLength, []byte{0x01})
+	exts = append(exts, buildExt(ExtRecordSizeLimit, []byte{0x40, 0x00})...)
+
+	f := &Fingerprint{}
+	err := f.ProcessClientHello(buildClientHello(exts))
+	assert.NoError(t, err)
+	assert.Equal(t, uint8(1), f.MaxFragmentLength)
+	assert.Equal(t, uint16(0x4000), f.RecordSizeLimit)
+	assert.Equal(t, []uint16{ExtMaxFragmentLength, ExtRecordSizeLimit}, f.Extensions)
+}

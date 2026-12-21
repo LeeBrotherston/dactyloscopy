@@ -5,13 +5,25 @@ const (
 	minPacketLength = 45 // Theoretical minimum size of smallest TLS header (TLSv1.0)
 
 	// TLS Extension types
-	ExtServerName          uint16 = 0x0000
-	ExtEllipticCurves      uint16 = 0x000a
-	ExtECPointFormats      uint16 = 0x000b
-	ExtSignatureAlgorithms uint16 = 0x000d
-	ExtALPN                uint16 = 0x0010
-	ExtSupportedVersions   uint16 = 0x002b
-	ExtPadding             uint16 = 0x0015
+	ExtServerName               uint16 = 0x0000
+	ExtMaxFragmentLength        uint16 = 0x0001
+	ExtEllipticCurves           uint16 = 0x000a
+	ExtECPointFormats           uint16 = 0x000b
+	ExtSignatureAlgorithms      uint16 = 0x000d
+	ExtHeartbeat                uint16 = 0x000f
+	ExtALPN                     uint16 = 0x0010
+	ExtCompressCertificate      uint16 = 0x001b
+	ExtPadding                  uint16 = 0x0015
+	ExtRecordSizeLimit          uint16 = 0x001c
+	ExtSessionTicket            uint16 = 0x0023
+	ExtPreSharedKey             uint16 = 0x0029
+	ExtCookie                   uint16 = 0x002c
+	ExtPSKKeyExchangeModes      uint16 = 0x002d
+	ExtCertificateAuthorities   uint16 = 0x002f
+	ExtSignatureAlgorithmsCert  uint16 = 0x0032
+	ExtKeyShare                 uint16 = 0x0033
+	ExtSupportedVersions        uint16 = 0x002b
+	ExtRenegotiationInfo        uint16 = 0xff01
 
 	// TLS Protocol Versions
 	VersionTLS10 uint16 = 0x0301
