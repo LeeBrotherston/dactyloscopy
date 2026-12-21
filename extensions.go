@@ -30,9 +30,10 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		if sniType == 0 {
 			sni.ReadUint8LengthPrefixed(&hostname)
 		} else {
-			var nullOut cryptobyte.String
-			sni.ReadUint8LengthPrefixed(&nullOut)
-			fmt.Printf("Weird?! [%X] [%X]\n", sniType, nullOut)
+			// Non-host_name SNI types (e.g. 1 = authentication identity) are
+			// not used for fingerprinting; just consume the body.
+			var other cryptobyte.String
+			sni.ReadUint8LengthPrefixed(&other)
 		}
 		f.SNI = string(hostname)
 		f.Extensions = append(f.Extensions, extensionType)
@@ -91,7 +92,7 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.Extensions = append(f.Extensions, extensionType)
 
 	// KeyShare (0x0033)
-	case 0x0033:
+	case ExtKeyShare:
 		// TLS 1.3 KeyShare extension
 		var keyShareList cryptobyte.String
 		if !extContent.ReadUint16LengthPrefixed(&keyShareList) {
@@ -112,7 +113,7 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.Extensions = append(f.Extensions, extensionType)
 
 	// PSK Key Exchange Modes (0x002d)
-	case 0x002d:
+	case ExtPSKKeyExchangeModes:
 		var modes cryptobyte.String
 		if !extContent.ReadUint8LengthPrefixed(&modes) {
 			return fmt.Errorf("could not read PSK key exchange modes")
@@ -127,7 +128,7 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.Extensions = append(f.Extensions, extensionType)
 
 	// Cookie (0x002c)
-	case 0x002c:
+	case ExtCookie:
 		var cookie cryptobyte.String
 		if !extContent.ReadUint16LengthPrefixed(&cookie) {
 			return fmt.Errorf("could not read cookie value")
@@ -136,7 +137,7 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.Extensions = append(f.Extensions, extensionType)
 
 	// Renegotiation Info (0xff01)
-	case 0xff01:
+	case ExtRenegotiationInfo:
 		var reneg cryptobyte.String
 		if !extContent.ReadUint8LengthPrefixed(&reneg) {
 			return fmt.Errorf("could not read renegotiation info")
@@ -145,25 +146,100 @@ func (f *Fingerprint) handleExtension(extensionType uint16, extContent cryptobyt
 		f.Extensions = append(f.Extensions, extensionType)
 
 	// SessionTicket (0x0023)
-	case 0x0023:
+	case ExtSessionTicket:
 		// SessionTicket is just a length-prefixed blob
 		f.SessionTicketLen = len(extContent)
 		f.Extensions = append(f.Extensions, extensionType)
 
-	default:
-		// Append this list first as there are 0-length extensions
+	// MaxFragmentLength (0x0001) - single fixed-size byte, no inner length
+	case ExtMaxFragmentLength:
+		var mfl uint8
+		if !extContent.ReadUint8(&mfl) {
+			return fmt.Errorf("could not read max_fragment_length")
+		}
+		f.MaxFragmentLength = mfl
 		f.Extensions = append(f.Extensions, extensionType)
 
-		var unknownExt []uint8
-		if len(extContent) <= 1 {
-			// empty extension, that we can't read the inner length from, because empty
-			return nil
+	// Heartbeat (0x000f) - single fixed-size byte mode
+	case ExtHeartbeat:
+		var mode uint8
+		if !extContent.ReadUint8(&mode) {
+			return fmt.Errorf("could not read heartbeat mode")
 		}
+		f.Heartbeat = mode
+		f.Extensions = append(f.Extensions, extensionType)
 
-		err := read16Length8Pair(&extContent, &unknownExt)
-		if err != nil {
-			return fmt.Errorf("could not read unknown extension, type=[%X] ianaName=[%s], err=[%s]", extensionType, GetIANAExtension(extensionType), err)
+	// RecordSizeLimit (0x001c) - single fixed-size uint16, no inner length
+	case ExtRecordSizeLimit:
+		var rsl uint16
+		if !extContent.ReadUint16(&rsl) {
+			return fmt.Errorf("could not read record_size_limit")
 		}
+		f.RecordSizeLimit = rsl
+		f.Extensions = append(f.Extensions, extensionType)
+
+	// CompressCertificate (0x001b) - length-prefixed list of uint8 algorithms
+	case ExtCompressCertificate:
+		var algos cryptobyte.String
+		if !extContent.ReadUint16LengthPrefixed(&algos) {
+			return fmt.Errorf("could not read compress_certificate algorithm list")
+		}
+		for !algos.Empty() {
+			var algo uint8
+			if !algos.ReadUint8(&algo) {
+				return fmt.Errorf("could not read compress_certificate algorithm")
+			}
+			f.CompressCertificate = append(f.CompressCertificate, algo)
+		}
+		f.Extensions = append(f.Extensions, extensionType)
+
+	// CertificateAuthorities (0x002f) - length-prefixed list of DNs
+	case ExtCertificateAuthorities:
+		var caList cryptobyte.String
+		if !extContent.ReadUint16LengthPrefixed(&caList) {
+			return fmt.Errorf("could not read certificate_authorities list")
+		}
+		for !caList.Empty() {
+			var dn cryptobyte.String
+			if !caList.ReadUint16LengthPrefixed(&dn) {
+				return fmt.Errorf("could not read certificate_authority DN")
+			}
+			f.CertificateAuthorities = append(f.CertificateAuthorities, string(dn))
+		}
+		f.Extensions = append(f.Extensions, extensionType)
+
+	// SignatureAlgorithmsCert (0x0032) - same shape as signature_algorithms
+	case ExtSignatureAlgorithmsCert:
+		err := read16Length16Pair(&extContent, &f.SignatureAlgorithmsCert)
+		if err != nil {
+			return fmt.Errorf("could not read signature_algorithms_cert extension, err=[%w]", err)
+		}
+		f.Extensions = append(f.Extensions, extensionType)
+
+	// PreSharedKey (0x0029) - identities, binders and obfuscated ticket age
+	// are ephemeral; we only record how many identities were offered, which
+	// is a useful resumption signal.
+	case ExtPreSharedKey:
+		var idList cryptobyte.String
+		if !extContent.ReadUint16LengthPrefixed(&idList) {
+			return fmt.Errorf("could not read pre_shared_key identity list")
+		}
+		for !idList.Empty() {
+			var id cryptobyte.String
+			if !idList.ReadUint16LengthPrefixed(&id) {
+				return fmt.Errorf("could not read pre_shared_key identity")
+			}
+			f.PSKIdentities++
+		}
+		f.Extensions = append(f.Extensions, extensionType)
+
+	default:
+		// For anything we don't parse specially, just record that the
+		// extension was present. The body is already length-delimited by
+		// the caller, and we can't safely reinterpret structure we don't
+		// recognise (e.g. fixed-size values like record_size_limit have no
+		// inner length prefix), so leave the bytes alone.
+		f.Extensions = append(f.Extensions, extensionType)
 	}
 	return nil
 }
