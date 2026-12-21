@@ -1,3 +1,5 @@
+//nolint
+
 /*
 
 Exciting Licence Info.....
