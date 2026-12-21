@@ -34,7 +34,7 @@ type Fingerprint struct {
 	MaxFragmentLength       uint8    `json:"max_fragment_length,omitempty"`
 	Heartbeat               uint8    `json:"heartbeat,omitempty"`
 	RecordSizeLimit         uint16   `json:"record_size_limit,omitempty"`
-	CompressCertificate     []uint8  `json:"compress_certificate,omitempty"`
+	CompressCertificate     []uint16 `json:"compress_certificate,omitempty"`
 	CertificateAuthorities  []string `json:"certificate_authorities,omitempty"`
 	SignatureAlgorithmsCert []uint16 `json:"signature_algorithms_cert,omitempty"`
 	PSKIdentities           int      `json:"psk_identities,omitempty"`
@@ -47,7 +47,7 @@ type Fingerprint struct {
 
 	rawSuites     cryptobyte.String
 	rawExtensions cryptobyte.String
-	Err           error
+	Err           error `json:"-"`
 }
 
 // Validate checks if the fingerprint data is valid

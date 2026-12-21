@@ -185,9 +185,10 @@ func TestHandleExtensionFixedSize(t *testing.T) {
 		{
 			name:    "compress_certificate",
 			extType: ExtCompressCertificate,
-			content: []byte{0x00, 0x03, 0x01, 0x02, 0x01}, // zlib, brotli, zstd
+			// RFC 8879: u8 byte-count, then u16 algorithms (zlib, brotli, zstd)
+			content: []byte{0x06, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03},
 			check: func(t *testing.T, f *Fingerprint) {
-				assert.Equal(t, []uint8{0x01, 0x02, 0x01}, f.CompressCertificate)
+				assert.Equal(t, []uint16{0x01, 0x02, 0x03}, f.CompressCertificate)
 			},
 		},
 		{
@@ -253,6 +254,23 @@ func TestProcessClientHelloWithFixedSizeExtensions(t *testing.T) {
 	assert.Equal(t, uint8(1), f.MaxFragmentLength)
 	assert.Equal(t, uint16(0x4000), f.RecordSizeLimit)
 	assert.Equal(t, []uint16{ExtMaxFragmentLength, ExtRecordSizeLimit}, f.Extensions)
+}
+
+// TestProcessClientHelloCompressCertificate is a regression test for the
+// compress_certificate extension (RFC 8879). Its body is a u8 byte-count
+// followed by u16 algorithm IDs; an earlier version misread it as a u16 length
+// plus u8 algorithms, which made every real Chromium and Firefox ClientHello
+// fail to parse. The old parser would read 0x0600 as the length here and fail.
+func TestProcessClientHelloCompressCertificate(t *testing.T) {
+	// u8 length 6, then zlib(1), brotli(2), zstd(3) each as u16.
+	content := []byte{0x06, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03}
+	exts := buildExt(ExtCompressCertificate, content)
+
+	f := &Fingerprint{}
+	err := f.ProcessClientHello(buildClientHello(exts))
+	assert.NoError(t, err)
+	assert.Equal(t, []uint16{0x01, 0x02, 0x03}, f.CompressCertificate)
+	assert.Equal(t, []uint16{ExtCompressCertificate}, f.Extensions)
 }
 
 func TestProcessClientHelloDTLS(t *testing.T) {
